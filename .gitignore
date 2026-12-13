@@ -1,4 +1,4 @@
-# Unity generated
+# Unity
 /[Ll]ibrary/
 /[Tt]emp/
 /[Oo]bj/
@@ -8,13 +8,19 @@
 /[Uu]ser[Ss]ettings/
 /[Mm]emoryCaptures/
 /[Rr]ecordings/
+*.log
+
+# Local project notes
+/COLLABORATION.md
 
 # IDE
 .vs/
 .vscode/
 .idea/
+/.vsconfig
 *.csproj
 *.sln
+*.slnx
 *.suo
 *.user
 *.pidb
