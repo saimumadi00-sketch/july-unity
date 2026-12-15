@@ -5,6 +5,7 @@ using UnityEngine.AI;
 public sealed class EnemySpawner : MonoBehaviour
 {
     [SerializeField] GameObject enemyPrefab;
+    [SerializeField] GameObject rangedPrefab;
     [SerializeField] Transform[] spawnPoints;
     int remaining;
 
@@ -16,6 +17,12 @@ public sealed class EnemySpawner : MonoBehaviour
             spawnPoints == null || spawnPoints.Length == 0)
         {
             Debug.LogError("Assign the enemy prefab and arena spawn points.", this);
+            return;
+        }
+
+        if (rangedPrefab && !rangedPrefab.GetComponent<RangedEnemyAI>())
+        {
+            Debug.LogError("Ranged prefab needs RangedEnemyAI.", this);
             return;
         }
 
@@ -55,8 +62,9 @@ public sealed class EnemySpawner : MonoBehaviour
                     Debug.LogError("Arena spawn point is missing or outside the NavMesh.", this);
                     yield break;
                 }
-                var enemy = Instantiate(enemyPrefab, hit.position, point.rotation);
-                enemy.GetComponent<EnemyAI>().JoinWave(eliteWave && i == 0);
+                bool ranged = rangedPrefab && wave >= 3 && (i + 1) % 3 == 0;
+                var enemy = Instantiate(ranged ? rangedPrefab : enemyPrefab, hit.position, point.rotation);
+                enemy.GetComponent<EnemyAgent>().JoinWave(eliteWave && i == 0);
                 remaining++;
                 enemy.GetComponent<Health>().Died.AddListener(OnDefeated);
                 // Stagger arrivals so agents can clear reused corners.

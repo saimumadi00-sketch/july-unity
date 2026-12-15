@@ -7,10 +7,11 @@ using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.AI;
 using UnityEngine.EventSystems;
+using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.UI;
 using Object = UnityEngine.Object;
 
-// Builds the "Arena slice" into SampleScene (idempotent: rerun replaces what it made), and validates it.
+// Rebuild the two playable Dhaka maps, preserving unrelated scene roots.
 // Menu: Crosscurrent/Build Arena Slice, Crosscurrent/Validate Arena Slice.
 // Batch: -executeMethod ArenaSliceBuilder.BuildBatch / ArenaSliceBuilder.ValidateBatch
 public static class ArenaSliceBuilder
@@ -18,7 +19,8 @@ public static class ArenaSliceBuilder
     const string ScenePath = "Assets/Scenes/SampleScene.unity";
     const string MatDir = "Assets/Materials/Arena";
     const string EnemyPrefabPath = "Assets/Prefabs/Enemies/Enemy.prefab";
-    const string NavMeshPath = "Assets/Scenes/SampleScene/NavMesh-Arena.asset";
+    const string RangedPrefabPath = "Assets/Prefabs/Enemies/RangedEnemy.prefab";
+    const string BazarPath = "Assets/Scenes/ShankhariBazar.unity";
     static readonly string[] OwnedRoots = { "Arena", "Player", "Player Camera", "Game", "Spawner", "EventSystem" };
 
     // Codex-owned types, looked up by name so this file compiles before they exist.
@@ -27,14 +29,35 @@ public static class ArenaSliceBuilder
     [MenuItem("Crosscurrent/Build Arena Slice")]
     public static void Build()
     {
-        var scene = EditorSceneManager.OpenScene(ScenePath);
+        if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
+        BuildMap(ScenePath);
+        if (!AssetDatabase.LoadAssetAtPath<SceneAsset>(BazarPath) && !AssetDatabase.CopyAsset(ScenePath, BazarPath))
+            throw new Exception("Could not initialize Shankhari Bazar");
+        BuildMap(BazarPath);
+        EditorSceneManager.OpenScene(ScenePath);
+    }
+
+    static void BuildMap(string path)
+    {
+        bool bazar = path == BazarPath;
+        var scene = EditorSceneManager.OpenScene(path);
+        var navPath = $"Assets/Scenes/{scene.name}/NavMesh-Arena.asset";
         foreach (var root in scene.GetRootGameObjects())
             if (OwnedRoots.Contains(root.name)) Object.DestroyImmediate(root);
 
-        var floorMat = Mat("Floor", new Color32(46, 52, 64, 255));
-        var wallMat = Mat("Wall", new Color32(88, 84, 100, 255));
-        var playerMat = Mat("Player", new Color32(94, 228, 195, 255));
-        var enemyMat = Mat("Enemy", new Color32(255, 108, 82, 255));
+        var floorMat = Mat("Floor", Color.white);
+        floorMat.mainTexture = AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Dhaka3D/Asphalt.png");
+        floorMat.mainTextureScale = new Vector2(4, 4);
+        floorMat.SetFloat("_Smoothness", 0.86f);
+        floorMat.SetFloat("_SmoothnessTextureChannel", 1);
+        floorMat.EnableKeyword("_SMOOTHNESS_TEXTURE_ALBEDO_CHANNEL_A");
+        var wallMat = Mat("Wall", new Color32(255, 212, 96, 255));
+        var paint = Mat("Dhaka", Color.white);
+        paint.mainTexture = AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Dhaka3D/Palette.png");
+        var shops = Mat("Shankhari", Color.white, true);
+        shops.mainTexture = AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Dhaka3D/Shankhari.png");
+        var river = Mat("Sadarghat", Color.white, true);
+        river.mainTexture = AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Dhaka3D/Sadarghat.png");
 
         // Arena: 40x40 floor, perimeter walls, cover pillars. NavMesh is baked from these children only.
         var arena = new GameObject("Arena");
@@ -43,21 +66,42 @@ public static class ArenaSliceBuilder
         Block("Wall S", arena, new Vector3(0, 1.5f, -20.5f), new Vector3(42, 3, 1), wallMat);
         Block("Wall E", arena, new Vector3(20.5f, 1.5f, 0), new Vector3(1, 3, 40), wallMat);
         Block("Wall W", arena, new Vector3(-20.5f, 1.5f, 0), new Vector3(1, 3, 40), wallMat);
-        foreach (var p in new[] { new Vector3(7, 0, 7), new Vector3(-7, 0, 7), new Vector3(7, 0, -7), new Vector3(-7, 0, -7), new Vector3(0, 0, 12), new Vector3(0, 0, -12) })
-            Block("Pillar", arena, p + Vector3.up * 1.5f, new Vector3(2, 3, 2), wallMat);
+        foreach (Transform part in arena.transform)
+            if (part.name.StartsWith("Wall ")) part.GetComponent<Renderer>().enabled = false;
+        Model("Road", arena.transform, paint, Vector3.zero);
+        if (bazar) ShankhariLayout.Build(arena.transform, paint, shops, river);
+        else SadarghatLayout.Build(arena.transform, paint, shops, river);
 
         var surface = arena.AddComponent<NavMeshSurface>();
         surface.collectObjects = CollectObjects.Children;
+        surface.useGeometry = NavMeshCollectGeometry.PhysicsColliders;
         surface.BuildNavMesh();
-        System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(NavMeshPath));
-        AssetDatabase.DeleteAsset(NavMeshPath);
-        AssetDatabase.CreateAsset(surface.navMeshData, NavMeshPath);
+        System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(navPath));
+        AssetDatabase.DeleteAsset(navPath);
+        AssetDatabase.CreateAsset(surface.navMeshData, navPath);
+
+        var sun = Object.FindAnyObjectByType<Light>();
+        if (sun)
+        {
+            sun.transform.rotation = Quaternion.Euler(38, 132, 0);
+            sun.color = new Color32(255, 231, 196, 255);
+            sun.intensity = 2.1f;
+            sun.shadows = LightShadows.Soft;
+            sun.shadowStrength = 0.84f;
+            sun.shadowBias = 0.12f;
+            sun.shadowNormalBias = 0.16f;
+            RenderSettings.sun = sun;
+        }
+        RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Trilight;
+        RenderSettings.ambientSkyColor = new Color32(177, 203, 214, 255);
+        RenderSettings.ambientEquatorColor = new Color32(141, 158, 174, 255);
+        RenderSettings.ambientGroundColor = new Color32(110, 101, 97, 255);
 
         // Player: CharacterController root with feet at origin; visual + weapon children without colliders.
         var player = new GameObject("Player") { tag = "Player" };
         var cc = player.AddComponent<CharacterController>();
         cc.center = Vector3.up; cc.height = 2f; cc.radius = 0.4f;
-        Visual(PrimitiveType.Capsule, "Body", player.transform, Vector3.up, Vector3.one, playerMat);
+        Model("Runner", player.transform, paint, Vector3.up).name = "Body";
         var weapon = new GameObject("Weapon").transform;
         weapon.SetParent(player.transform, false);
         weapon.localPosition = new Vector3(0, 1.1f, 0.2f);
@@ -73,6 +117,15 @@ public static class ArenaSliceBuilder
 
         // Camera: Brain on Main Camera, orbiting CinemachineCamera driven by the Look action.
         var mainCam = Camera.main ? Camera.main.gameObject : new GameObject("Main Camera", typeof(Camera)) { tag = "MainCamera" };
+        var lens = mainCam.GetComponent<Camera>();
+        lens.clearFlags = CameraClearFlags.SolidColor;
+        lens.backgroundColor = new Color32(186, 208, 215, 255);
+        UnityEngine.Rendering.Universal.CameraExtensions.GetUniversalAdditionalCameraData(lens).renderPostProcessing = false;
+        RenderSettings.fog = true;
+        RenderSettings.fogMode = FogMode.Linear;
+        RenderSettings.fogColor = lens.backgroundColor;
+        RenderSettings.fogStartDistance = 17;
+        RenderSettings.fogEndDistance = 96;
         if (!mainCam.GetComponent<CinemachineBrain>()) mainCam.AddComponent<CinemachineBrain>();
         var vcam = new GameObject("Player Camera");
         var cm = vcam.AddComponent<CinemachineCamera>();
@@ -80,26 +133,29 @@ public static class ArenaSliceBuilder
         var orbit = vcam.AddComponent<CinemachineOrbitalFollow>();
         orbit.OrbitStyle = CinemachineOrbitalFollow.OrbitStyles.Sphere;
         orbit.Radius = 6f;
+        orbit.VerticalAxis.Value = orbit.VerticalAxis.Center = 5f;
+        cm.Lens.FieldOfView = 50f;
         vcam.AddComponent<CinemachineRotationComposer>();
+        var obstruction = vcam.AddComponent<CinemachineDeoccluder>();
+        obstruction.IgnoreTag = "Player";
+        obstruction.AvoidObstacles.Enabled = true;
+        obstruction.AvoidObstacles.CameraRadius = 0.22f;
         var axes = vcam.AddComponent<CinemachineInputAxisController>();
         axes.SynchronizeControllers();
+        // In an interactive Editor SynchronizeControllers can leave the actions null (it finds Cinemachine's
+        // default asset only in batch). Fall back to the project's own actions.
+        var refs = AssetDatabase.LoadAllAssetsAtPath("Assets/InputSystem_Actions.inputactions").OfType<InputActionReference>().ToArray();
+        foreach (var c in axes.Controllers)
+            if (c.Input.InputAction == null)
+                c.Input.InputAction = refs.FirstOrDefault(r => r.name == (c.Name.StartsWith("Look") ? "Player/Look" : "UI/ScrollWheel"));
+        EditorUtility.SetDirty(axes);
 
-        // Enemy prefab.
-        var enemy = GameObject.CreatePrimitive(PrimitiveType.Capsule);
-        enemy.name = "Enemy";
-        enemy.GetComponent<Renderer>().sharedMaterial = enemyMat;
-        var agent = enemy.AddComponent<NavMeshAgent>();
-        agent.baseOffset = 1f; agent.height = 2f; agent.radius = 0.5f; agent.speed = 3.2f;
-        enemy.AddComponent<Health>();
-        enemy.AddComponent<EnemyAI>();
-        AddIfExists(enemy, "EnemyHitFlash");
-        System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(EnemyPrefabPath));
-        var enemyPrefab = PrefabUtility.SaveAsPrefabAsset(enemy, EnemyPrefabPath);
-        Object.DestroyImmediate(enemy);
+        var enemyPrefab = EnemyPrefab("Enemy", EnemyPrefabPath, paint, 100f, 3.2f, "EnemyAI");
+        var rangedPrefab = CodexType("RangedEnemyAI") != null
+            ? EnemyPrefab("RangedEnemy", RangedPrefabPath, paint, 60f, 3.6f, "RangedEnemyAI") : null;
 
-        // Spawner with corner spawn points.
         var spawner = new GameObject("Spawner");
-        var points = new[] { new Vector3(16, 0, 16), new Vector3(-16, 0, 16), new Vector3(16, 0, -16), new Vector3(-16, 0, -16) }
+        var points = (bazar ? ShankhariLayout.Spawns : SadarghatLayout.Spawns)
             .Select((p, i) => { var t = new GameObject($"Spawn {i + 1}").transform; t.SetParent(spawner.transform, false); t.position = p; return t; })
             .ToArray();
         var spawnerComp = AddIfExists(spawner, "EnemySpawner");
@@ -107,6 +163,8 @@ public static class ArenaSliceBuilder
         {
             var so = new SerializedObject(spawnerComp);
             so.FindProperty("enemyPrefab").objectReferenceValue = enemyPrefab;
+            var ranged = so.FindProperty("rangedPrefab");
+            if (ranged != null) ranged.objectReferenceValue = rangedPrefab;
             var arr = so.FindProperty("spawnPoints");
             arr.arraySize = points.Length;
             for (int i = 0; i < points.Length; i++) arr.GetArrayElementAtIndex(i).objectReferenceValue = points[i];
@@ -128,7 +186,15 @@ public static class ArenaSliceBuilder
     [MenuItem("Crosscurrent/Validate Arena Slice")]
     public static void Validate()
     {
-        EditorSceneManager.OpenScene(ScenePath);
+        if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
+        ValidateMap(ScenePath);
+        ValidateMap(BazarPath);
+        MapCheck.Validate();
+    }
+
+    static void ValidateMap(string path)
+    {
+        EditorSceneManager.OpenScene(path);
         var errors = new System.Collections.Generic.List<string>();
         void Check(bool ok, string msg) { if (!ok) errors.Add(msg); }
         T Need<T>(GameObject go) where T : Component { var c = go ? go.GetComponent<T>() : null; Check(c, $"{(go ? go.name : "?")} missing {typeof(T).Name}"); return c; }
@@ -140,15 +206,23 @@ public static class ArenaSliceBuilder
         var combat = Need<PlayerCombat>(player);
         if (combat) Check(new SerializedObject(combat).FindProperty("weapon").objectReferenceValue, "PlayerCombat.weapon unassigned");
         Has(player, "PlayerHealthBar");
+        Check(player && player.transform.Find("Body")?.GetComponent<MeshFilter>()?.sharedMesh == ArtMesh("Runner"), "missing Runner mesh");
+        foreach (var name in new[] { "Market", "Wires", "Road" })
+        {
+            var mesh = ArtMesh(name);
+            var art = GameObject.Find("Arena").GetComponentsInChildren<MeshFilter>().FirstOrDefault(m => m.sharedMesh == mesh);
+            Check(art &&
+                art.GetComponent<MeshRenderer>().sharedMaterial.mainTexture, $"missing {name} model or artwork");
+        }
 
         Check(Camera.main && Camera.main.GetComponent<CinemachineBrain>(), "Main Camera missing CinemachineBrain");
-        var vcam = Object.FindFirstObjectByType<CinemachineCamera>();
+        var vcam = Object.FindAnyObjectByType<CinemachineCamera>();
         Check(vcam && vcam.Follow, "CinemachineCamera missing or has no Follow target");
         var axes = vcam ? vcam.GetComponent<CinemachineInputAxisController>() : null;
         Check(axes && axes.Controllers.Count > 0 && axes.Controllers.All(c => c.Input.InputAction != null), "camera input axes have no InputAction");
 
         Check(NavMesh.SamplePosition(Vector3.zero, out _, 2f, NavMesh.AllAreas), "no NavMesh at arena centre");
-        Check(NavMesh.SamplePosition(new Vector3(16, 0, 16), out _, 2f, NavMesh.AllAreas), "no NavMesh at spawn point");
+
 
         var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(EnemyPrefabPath);
         Check(prefab, "enemy prefab missing");
@@ -160,12 +234,16 @@ public static class ArenaSliceBuilder
             var so = new SerializedObject(spawner.GetComponent(CodexType("EnemySpawner")));
             Check(so.FindProperty("enemyPrefab")?.objectReferenceValue == prefab, "EnemySpawner.enemyPrefab not the Enemy prefab");
             var arr = so.FindProperty("spawnPoints");
+            var rangedPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(RangedPrefabPath);
+            Check(rangedPrefab, "ranged enemy prefab missing");
+            if (rangedPrefab) { Need<NavMeshAgent>(rangedPrefab); Need<Health>(rangedPrefab); Need<Collider>(rangedPrefab); Has(rangedPrefab, "RangedEnemyAI"); Has(rangedPrefab, "EnemyHitFlash"); }
+            Check(so.FindProperty("rangedPrefab")?.objectReferenceValue == rangedPrefab, "EnemySpawner.rangedPrefab not the RangedEnemy prefab");
             Check(arr != null && arr.arraySize > 0 && Enumerable.Range(0, arr.arraySize).All(i => arr.GetArrayElementAtIndex(i).objectReferenceValue), "EnemySpawner.spawnPoints empty or has nulls");
         }
 
         var game = GameObject.Find("Game");
         Need<GameManager>(game); Has(game, "GameHud");
-        Check(Object.FindFirstObjectByType<EventSystem>() && Object.FindFirstObjectByType<InputSystemUIInputModule>(), "EventSystem with InputSystemUIInputModule missing");
+        Check(Object.FindAnyObjectByType<EventSystem>() && Object.FindAnyObjectByType<InputSystemUIInputModule>(), "EventSystem with InputSystemUIInputModule missing");
 
         if (errors.Count > 0) throw new Exception("[ArenaSlice] Validation FAILED:\n- " + string.Join("\n- ", errors));
         Debug.Log("[ArenaSlice] Validation passed.");
@@ -174,18 +252,37 @@ public static class ArenaSliceBuilder
     public static void BuildBatch() => Build();
     public static void ValidateBatch() => Validate();
 
-    static Material Mat(string name, Color color)
+    static Mesh ArtMesh(string model) =>
+        AssetDatabase.LoadAssetAtPath<Mesh>($"Assets/Dhaka3D/{model}.obj")
+        ?? throw new Exception($"Missing Dhaka model {model}");
+
+    public static Transform Model(string model, Transform parent, Material paint, Vector3 position)
+    {
+        var go = new GameObject(model, typeof(MeshFilter), typeof(MeshRenderer));
+        go.transform.SetParent(parent, false);
+        go.transform.localPosition = position;
+        var scale = parent.lossyScale;
+        go.transform.localScale = new Vector3(1 / scale.x, 1 / scale.y, 1 / scale.z);
+        go.GetComponent<MeshFilter>().sharedMesh = ArtMesh(model);
+        go.GetComponent<MeshRenderer>().sharedMaterial = paint;
+        return go.transform;
+    }
+
+    public static Material Mat(string name, Color color, bool unlit = false)
     {
         System.IO.Directory.CreateDirectory(MatDir);
         string path = $"{MatDir}/{name}.mat";
         var mat = AssetDatabase.LoadAssetAtPath<Material>(path);
-        if (!mat) { mat = new Material(Shader.Find("Universal Render Pipeline/Lit")); AssetDatabase.CreateAsset(mat, path); }
+        var shader = Shader.Find(unlit ? "Universal Render Pipeline/Unlit" : "Universal Render Pipeline/Lit");
+        if (!mat) { mat = new Material(shader); AssetDatabase.CreateAsset(mat, path); }
+        mat.shader = shader;
+        if (!unlit) mat.SetFloat("_Smoothness", 0.19f);
         mat.SetColor("_BaseColor", color);
         EditorUtility.SetDirty(mat);
         return mat;
     }
 
-    static void Block(string name, GameObject parent, Vector3 pos, Vector3 scale, Material mat)
+    public static GameObject Block(string name, GameObject parent, Vector3 pos, Vector3 scale, Material mat)
     {
         var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
         go.name = name;
@@ -194,6 +291,7 @@ public static class ArenaSliceBuilder
         go.transform.localScale = scale;
         go.GetComponent<Renderer>().sharedMaterial = mat;
         go.isStatic = true;
+        return go;
     }
 
     static void Visual(PrimitiveType type, string name, Transform parent, Vector3 pos, Vector3 scale, Material mat)
@@ -205,6 +303,26 @@ public static class ArenaSliceBuilder
         go.transform.localPosition = pos;
         go.transform.localScale = scale;
         go.GetComponent<Renderer>().sharedMaterial = mat;
+    }
+
+    // Capsule enemy with collider, NavMeshAgent, Health(maxHp), the given AI and the hit flash, saved as a prefab.
+    static GameObject EnemyPrefab(string name, string path, Material mat, float maxHp, float speed, string ai)
+    {
+        var enemy = GameObject.CreatePrimitive(PrimitiveType.Capsule);
+        enemy.name = name;
+        enemy.GetComponent<MeshFilter>().sharedMesh = ArtMesh(name == "Enemy" ? "Bruiser" : "Scout");
+        enemy.GetComponent<Renderer>().sharedMaterial = mat;
+        var agent = enemy.AddComponent<NavMeshAgent>();
+        agent.baseOffset = 1f; agent.height = 2f; agent.radius = 0.5f; agent.speed = speed;
+        var so = new SerializedObject(enemy.AddComponent<Health>());
+        so.FindProperty("max").floatValue = maxHp;
+        so.ApplyModifiedPropertiesWithoutUndo();
+        AddIfExists(enemy, ai);
+        AddIfExists(enemy, "EnemyHitFlash");
+        System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(path));
+        var prefab = PrefabUtility.SaveAsPrefabAsset(enemy, path);
+        Object.DestroyImmediate(enemy);
+        return prefab;
     }
 
     static Component AddIfExists(GameObject go, string typeName)

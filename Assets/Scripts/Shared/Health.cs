@@ -14,6 +14,7 @@ public class Health : MonoBehaviour, IDamageable
     public float Max => max;
     public float Current { get; private set; }
     public bool IsDead => Current <= 0f;
+    public bool Invulnerable { get; set; } // dodge i-frames: TakeDamage is ignored while true
 
     public UnityEvent<float, float> Changed = new(); // (current, max)
     public UnityEvent Died = new();
@@ -30,7 +31,7 @@ public class Health : MonoBehaviour, IDamageable
 
     public void TakeDamage(float amount, GameObject source)
     {
-        if (IsDead || amount <= 0f) return;
+        if (IsDead || Invulnerable || amount <= 0f) return;
         Current = Mathf.Max(0f, Current - amount);
         Changed.Invoke(Current, max);
         if (IsDead) Died.Invoke();

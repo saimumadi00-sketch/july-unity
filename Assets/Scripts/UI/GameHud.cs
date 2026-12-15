@@ -1,11 +1,21 @@
 using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 
 [DisallowMultipleComponent]
 public sealed class GameHud : MonoBehaviour
 {
-    static readonly Color Ink = new Color32(12, 22, 32, 235);
-    static readonly Color Mint = new Color32(94, 228, 195, 255);
+    static readonly Color Ink = new Color32(22, 33, 62, 255);
+    static readonly Color Mint = new Color32(8, 217, 214, 255);
+    static readonly Color Cream = new Color32(255, 248, 231, 255);
+    const string Sadarghat = "SampleScene";
+    const string Shankhari = "ShankhariBazar";
+    const float HoldSeconds = 1f;
+    string nextScene;
+    bool canSwitch;
+    RectTransform holdBar;
+    float holdStart = -1f;
     Canvas overlay;
     Font font;
     Text stats;
@@ -36,7 +46,27 @@ public sealed class GameHud : MonoBehaviour
         rect.sizeDelta = new Vector2(570, 58);
         rect.anchoredPosition = new Vector2(-48, -48);
         strip.raycastTarget = false;
-        stats = Label("Stats", rect, 26, Color.white);
+        stats = Label("Stats", rect, 26, Cream);
+
+        var scene = SceneManager.GetActiveScene().name;
+        nextScene = scene == Sadarghat ? Shankhari : Sadarghat;
+        canSwitch = Application.CanStreamedLevelBeLoaded(nextScene);
+        var map = ImagePanel("Map", rect, Ink);
+        map.raycastTarget = false;
+        Center(map.rectTransform, -58, 570, 46);
+        var location = Label("Location", map.transform, 21, Mint);
+        location.alignment = TextAnchor.MiddleLeft;
+        location.rectTransform.offsetMin = new Vector2(16, 0);
+        location.text = MapName(scene);
+        var hint = Label("Map shortcut", map.transform, 19, Cream);
+        hint.alignment = TextAnchor.MiddleRight;
+        hint.rectTransform.offsetMax = new Vector2(-16, 0);
+        hint.text = canSwitch ? $"Hold M to restart in {MapName(nextScene)}" : "Other map unavailable";
+        var progress = ImagePanel("Hold progress", map.transform, Mint);
+        progress.raycastTarget = false;
+        holdBar = progress.rectTransform;
+        holdBar.anchorMax = Vector2.zero;
+        holdBar.offsetMax = new Vector2(0, 4);
 
         var notice = ImagePanel("Wave announcement", root.transform, Ink);
         notice.raycastTarget = false;
@@ -50,7 +80,7 @@ public sealed class GameHud : MonoBehaviour
         gameOver = shade.gameObject;
         endPanel = gameOver.AddComponent<CanvasGroup>();
         endPanel.alpha = 0;
-        var title = Label("Title", shade, 72, Color.white);
+        var title = Label("Title", shade, 72, Cream);
         title.text = "GAME OVER";
         Center(title.rectTransform, 115, 650, 100);
         summary = Label("Results", shade, 30, Mint);
@@ -62,13 +92,61 @@ public sealed class GameHud : MonoBehaviour
         restart.targetGraphic = face;
         restart.onClick.AddListener(() => GameManager.Instance.Restart());
         Label("Caption", face.transform, 32, Ink).text = "Restart";
+
+        var change = ImagePanel("Change Map", shade, Cream);
+        Center(change.rectTransform, -210, 420, 76);
+        var button = change.gameObject.AddComponent<Button>();
+        button.targetGraphic = change;
+        button.interactable = canSwitch;
+        button.onClick.AddListener(ChangeMap);
+        Label("Caption", change.transform, 25, Ink).text = canSwitch
+            ? $"Change map: {MapName(nextScene)}" : "Other map unavailable";
         gameOver.SetActive(false);
+    }
+
+    static string MapName(string scene) => scene switch
+    {
+        Sadarghat => "Sadarghat",
+        Shankhari => "Shankhari Bazar",
+        _ => scene
+    };
+
+    void ChangeMap() => SceneManager.LoadScene(nextScene);
+
+    void UpdateMapHold(float now)
+    {
+        var key = Keyboard.current?.mKey;
+        if (canSwitch && key != null && key.wasPressedThisFrame)
+            holdStart = now;
+        if (holdStart < 0) return;
+
+        if (key == null || !key.isPressed)
+        {
+            CancelMapHold();
+            return;
+        }
+
+        float progress = Mathf.Clamp01((now - holdStart) / HoldSeconds);
+        holdBar.anchorMax = new Vector2(progress, 0);
+        if (progress >= 1f) ChangeMap();
+    }
+
+    void CancelMapHold()
+    {
+        holdStart = -1f;
+        if (holdBar) holdBar.anchorMax = Vector2.zero;
+    }
+
+    void OnApplicationFocus(bool focused)
+    {
+        if (!focused) CancelMapHold();
     }
 
     void OnEnable() => overlay.gameObject.SetActive(true);
 
     void OnDisable()
     {
+        CancelMapHold();
         if (overlay) overlay.gameObject.SetActive(false);
     }
 
@@ -108,6 +186,7 @@ public sealed class GameHud : MonoBehaviour
             if (game.IsGameOver) restart.Select();
         }
         if (game.IsGameOver) endPanel.alpha = Mathf.Clamp01((now - endStart) * 4f);
+        else UpdateMapHold(now);
     }
 
     static T GraphicChild<T>(string name, Transform parent, Color color) where T : Graphic

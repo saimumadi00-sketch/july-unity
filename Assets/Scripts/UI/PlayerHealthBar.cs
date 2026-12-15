@@ -8,6 +8,8 @@ public sealed class PlayerHealthBar : MonoBehaviour
     Health health;
     Canvas overlay;
     Image fill;
+    PlayerController player;
+    RectTransform dodge;
     RectTransform damageTrail;
     float trailStart;
 
@@ -23,16 +25,25 @@ public sealed class PlayerHealthBar : MonoBehaviour
         scaler.referenceResolution = new Vector2(1920, 1080);
         scaler.matchWidthOrHeight = 0.5f;
 
-        var frame = Panel("Health", root.transform, new Color32(12, 22, 32, 225)).rectTransform;
+        var frame = Panel("Health", root.transform, new Color32(22, 33, 62, 255)).rectTransform;
         frame.anchorMin = frame.anchorMax = frame.pivot = Vector2.up;
         frame.anchoredPosition = new Vector2(48, -48);
         frame.sizeDelta = new Vector2(326, 22);
 
-        var track = Panel("Track", frame, new Color32(63, 70, 78, 255)).rectTransform;
+        var track = Panel("Track", frame, new Color32(192, 57, 43, 255)).rectTransform;
         track.offsetMin = Vector2.one * 4f;
         track.offsetMax = Vector2.one * -4f;
-        damageTrail = Panel("Recent damage", track, new Color32(255, 204, 139, 255)).rectTransform;
-        fill = Panel("Remaining", track, Color.white);
+        damageTrail = Panel("Recent damage", track, new Color32(255, 248, 231, 255)).rectTransform;
+        fill = Panel("Remaining", track, new Color32(255, 248, 231, 255));
+
+        if (TryGetComponent(out player))
+        {
+            var bar = Panel("Dodge", frame, new Color32(22, 33, 62, 255)).rectTransform;
+            bar.anchorMin = bar.anchorMax = bar.pivot = Vector2.zero;
+            bar.anchoredPosition = new Vector2(0, -18);
+            bar.sizeDelta = new Vector2(160, 10);
+            dodge = Panel("Ready", bar, new Color32(255, 212, 96, 255)).rectTransform;
+        }
     }
 
     static Image Panel(string label, Transform parent, Color color)
@@ -79,12 +90,13 @@ public sealed class PlayerHealthBar : MonoBehaviour
             damageTrail.anchorMax = new Vector2(fraction, 1f);
         fill.rectTransform.anchorMax = new Vector2(fraction, 1f);
         fill.color = fraction <= 0.25f
-            ? new Color32(255, 108, 82, 255)
-            : new Color32(94, 228, 195, 255);
+            ? new Color32(255, 46, 99, 255)
+            : new Color32(8, 217, 214, 255);
     }
 
     void Update()
     {
+        if (player) dodge.anchorMax = new Vector2(1f - player.DodgeCooldown01, 1f);
         if (Time.unscaledTime < trailStart) return;
         var target = fill.rectTransform.anchorMax;
         if (damageTrail.anchorMax != target)
