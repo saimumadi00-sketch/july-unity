@@ -22,6 +22,9 @@ public class PlayerController : MonoBehaviour
     float verticalVelocity;
     float dodgeStart = -99f;
     Vector3 dodgeDir;
+    Mesh runner;
+    Vector3[] rest, pose;
+    float stride, pace;
 
     public bool IsDodging => Time.time - dodgeStart < dodgeTime;
     // 0 = ready, 1 = just used. Read by the HUD (Codex, X10).
@@ -30,6 +33,14 @@ public class PlayerController : MonoBehaviour
     void Awake()
     {
         cc = GetComponent<CharacterController>();
+        var body = transform.Find("Body");
+        if (body && body.TryGetComponent(out MeshFilter model) && model.sharedMesh && model.sharedMesh.isReadable)
+        {
+            runner = model.mesh;
+            runner.MarkDynamic();
+            rest = runner.vertices;
+            pose = (Vector3[])rest.Clone();
+        }
         move = InputSystem.actions.FindAction("Player/Move", true);
         jump = InputSystem.actions.FindAction("Player/Jump", true);
         sprint = InputSystem.actions.FindAction("Player/Sprint", true);
@@ -42,7 +53,14 @@ public class PlayerController : MonoBehaviour
 
     void OnDisable()
     {
+        if (runner) runner.vertices = rest;
+        pace = 0;
         if (health) health.Invulnerable = false; // never leave the player immortal
+    }
+
+    void OnDestroy()
+    {
+        if (runner) Destroy(runner);
     }
 
     void OnDied()
@@ -90,5 +108,31 @@ public class PlayerController : MonoBehaviour
 
         Vector3 planar = dodging ? dodgeDir * dodgeSpeed : dir * (sprint.IsPressed() ? sprintSpeed : walkSpeed);
         cc.Move((planar + Vector3.up * verticalVelocity) * Time.deltaTime);
+        if (runner) AnimateStride(dodging);
+    }
+
+    void AnimateStride(bool dodging)
+    {
+        float speed = cc.isGrounded && !dodging ? Vector3.ProjectOnPlane(cc.velocity, Vector3.up).magnitude : 0f;
+        if (speed < 0.1f) speed = 0;
+        if (speed == 0 && pace == 0) return;
+        pace = Mathf.MoveTowards(pace, Mathf.Clamp01(speed / sprintSpeed), 9f * Time.deltaTime);
+        stride = Mathf.Repeat(stride + speed * Time.deltaTime / Mathf.Lerp(1.45f, 3f, pace), 1f);
+        float swing = Mathf.Sin(stride * 2 * Mathf.PI) * pace;
+        float lift = Mathf.Cos(stride * 2 * Mathf.PI) * pace;
+        // shortcut: Runner's legs separate below the jacket hem, replace with bone animation when rigged.
+        for (int i = 0; i < rest.Length; i++)
+        {
+            var v = rest[i];
+            if (v.y >= -0.2f) continue;
+            float side = Mathf.Sign(v.x);
+            float leg = Mathf.Clamp01((-v.y - 0.2f) / 0.66f);
+            float knee = Mathf.Max(0f, 1f - Mathf.Abs(v.y + 0.53f) / 0.33f);
+            float step = Mathf.Max(0f, lift * side);
+            v.z += side * swing * leg * 0.42f + knee * step * 0.19f;
+            v.y += leg * step * 0.22f;
+            pose[i] = v;
+        }
+        runner.vertices = pose;
     }
 }

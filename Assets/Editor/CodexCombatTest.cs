@@ -15,6 +15,7 @@ public static class CodexCombatTest
     static bool started;
     static string phase = "entering Play Mode";
     static Mouse mouse;
+    static Keyboard keyboard;
     static bool settingsSaved;
     static InputSettings.EditorInputBehaviorInPlayMode savedBehavior;
     static InputSettings.BackgroundBehavior savedBackground;
@@ -75,6 +76,8 @@ public static class CodexCombatTest
         EditorApplication.playModeStateChanged -= OnPlayModeChanged;
         try
         {
+            if (keyboard != null && keyboard.added) InputSystem.RemoveDevice(keyboard);
+            keyboard = null;
             if (mouse != null && mouse.added) InputSystem.RemoveDevice(mouse);
         }
         finally
@@ -204,5 +207,34 @@ public static class CodexCombatTest
             Debug.Log($"[Combat] expected={expected} damage={before - health.Current}");
             Require(before - health.Current == expected, "wrong attack damage");
         }
+
+        phase = "walk and sprint";
+        Object.Destroy(target);
+        keyboard = InputSystem.AddDevice<Keyboard>();
+        InputSystem.EnableDevice(keyboard);
+        var mesh = body.Find("Body").GetComponent<MeshFilter>().sharedMesh;
+        var rest = mesh.vertices;
+        int foot = System.Array.FindIndex(rest, v => v.y < -0.93f);
+        Require(foot >= 0, "Runner has no shoe vertices");
+        var vertices = new System.Collections.Generic.List<Vector3>(rest.Length);
+        float previous = 0;
+        foreach (var state in new[] { new KeyboardState(UnityEngine.InputSystem.Key.S),
+            new KeyboardState(UnityEngine.InputSystem.Key.S, UnityEngine.InputSystem.Key.LeftShift) })
+        {
+            InputSystem.QueueStateEvent(keyboard, state);
+            float peak = 0;
+            for (float end = Time.time + 0.55f; Time.time < end;)
+            {
+                yield return null;
+                mesh.GetVertices(vertices);
+                peak = Mathf.Max(peak, Mathf.Abs(vertices[foot].z - rest[foot].z));
+            }
+            Debug.Log($"[Combat] stride peak {peak:F2}m");
+            Require(peak > previous + 0.1f, "missing walk or longer sprint stride");
+            previous = peak;
+        }
+        InputSystem.QueueStateEvent(keyboard, new KeyboardState());
+        yield return new WaitForSeconds(0.2f);
+        Require(mesh.vertices[foot] == rest[foot], "foot did not settle after stopping");
     }
 }
